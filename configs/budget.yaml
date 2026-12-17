@@ -1,0 +1,14 @@
+# Budget profile: about 3-4x fewer Claude calls than configs/default.yaml.
+#   python run_experiments.py --all --config configs/budget.yaml
+# Differences: the LLM is queried every 2nd episode (library triggers are always
+# queried), coarser cache keys, and 3 instead of 5 trials for the ablation and
+# the model comparison. Report these settings in the paper if you use them.
+llm:
+  call_every: 2
+  cache_q_step: 0.2
+  cache_p_step: 0.25
+experiments:
+  ablation:
+    trials: 3
+  models:
+    trials: 3

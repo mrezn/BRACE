@@ -1,0 +1,240 @@
+# =============================================================================
+# LLM-MTD (dynamic strategy space) -- default configuration
+#
+# Every number that appears in the paper (Section 4.1, Table 2) is set to the
+# paper's value and tagged "# paper". Values tagged "# model" are calibration
+# choices of this simulator (the paper does not report them); change them here,
+# never in the code.
+# =============================================================================
+
+# ----------------------------------------------------------------- environment
+environment:
+  gamma: 0.6                 # paper, attenuation in Eqs. (3)-(4), (33)
+  z_max: 3                   # paper, lateral-spread horizon, Eq. (33)
+  # Node availability b_i(t) ~ Bernoulli(p) per layer, Eq. (1)           # model
+  availability: {sensor: 0.92, edge: 0.97, vm: 0.96, control: 0.99, cloud: 0.99}
+  # Link presence r_ij(t) ~ Bernoulli(p) per link kind, Eq. (2)          # model
+  link_presence: {horizontal_sensor: 0.80, horizontal_edge: 0.90, vertical: 0.95, latent: 1.0}
+  # Probability that an existing link is exploitable for lateral movement # model
+  exploitability: {horizontal_sensor: 0.40, horizontal_edge: 0.45, vertical: 0.30, latent: 0.35}
+  recon_gain: 1.6            # model, GA3 multiplies exploitability (capped at 1)
+  recon_latent: true         # model, GA3 also reveals latent (shadow) links
+  # Resource significance C_r and mission value R(C_x) per node class (Eqs. 7, 10)  # model
+  node_classes:
+    sensor:  {C_r: 0.50, R: {c: 0.9, i: 0.7, a: 0.6}}
+    edge:    {C_r: 0.90, R: {c: 0.9, i: 1.1, a: 1.2}}
+    vm:      {C_r: 1.10, R: {c: 1.1, i: 1.3, a: 1.2}}
+    control: {C_r: 1.00, R: {c: 0.8, i: 1.3, a: 1.3}}
+    cloud:   {C_r: 1.10, R: {c: 1.4, i: 1.3, a: 1.0}}
+  # Detection performance lambda_x per attribute, Eq. (6)                 # model
+  detection: {c: 0.45, i: 0.50, a: 0.55}
+  # Service load factor per layer (scales NC, Eq. 12)                    # model
+  load_factor: {sensor: 0.8, edge: 1.0, vm: 1.0, control: 1.1, cloud: 1.1}
+
+# ------------------------------------------------------------------- utilities
+utility:
+  mu: 0.2                    # model, mu_y discounted benefit on failure, Eq. (10)
+  # Attack-cost weights (w_T, w_H, w_K, w_R, w_D), Eq. (8)               # model
+  ac_weights: {T: 2.2, H: 1.6, K: 2.2, R: 3.0, D: 1.6}
+  rho_det: 1.0               # model, R_c = rho_det P_det + rho_attr P_attr + rho_reg theta
+  rho_attr: 0.8              # model
+  rho_reg: 0.6               # model
+  beta_reg: 0.5              # model, regulatory penalty G_p = beta_reg * theta, Eq. (9)
+  alpha: 0.2                 # model, R_alpha = alpha * I, Eq. (13)
+  info_base: 0.2             # model, I = info_base + info_decoy * delta
+  info_decoy: 1.0            # model
+  # Eq. (14) prints  U_D = SAP - DC - R_alpha. R_alpha is a reward for
+  # information sharing, so +1 (reward) is the default; set -1 to follow the
+  # printed sign literally.
+  r_alpha_sign: 1
+  # Eq. (10) discounts SAP by (1 - xi). "linear" follows the paper (SAP can be
+  # negative when xi > 1); "bounded" uses 1/(1+xi) instead.
+  sap_spread_discount: linear
+  # Defence-cost model, Eqs. (11)-(12)                                   # model
+  cost:
+    assc_base: 2.0
+    assc_rate: 0.5           # ASSC = assc_base + assc_rate * c* * a_r
+    SQ: 1.0                  # nominal quality-of-service value in Eq. (12)
+    k_s: 0.25                # shape/shift parameter in Eq. (12)
+    nc_width: 0.08           # logistic width of Eq. (12)
+    nc_seg: 0.6              # extra service impact per unit micro-segmentation strictness
+    nc_rate_limit: 0.5       # ... per unit rate-limiting strength
+    nc_failover: 1.2         # ... per unit failover intensity
+    nc_cred: 0.4             # ... per unit credential-rotation intensity
+    aic_base: 1.6            # AIC = aic_base + aic_decoy * delta + aic_telemetry * h
+    aic_decoy: 1.0
+    aic_telemetry: 0.4
+  # Mechanism strengths of the defender parameter vector, Eq. (19)       # model
+  effects:
+    coverage_off_layer: 0.35 # beta_y multiplier when the target layer is outside l_j
+    kappa_pi: 0.35           # timing randomisation lowers effective capability pi
+    cred_pi: 0.45            # credential rotation lowers pi on credential-based states
+    decoy_detection: 0.5     # decoys raise detection lambda_x
+    rate_limit: {GA1: 0.60, GA2: 0.10, GA3: 0.25}   # availability-success attenuation
+    seg_vertical: 0.5        # micro-segmentation strength on vertical links (horizontal = 1)
+    hop_edge: 1.0            # IP/proto hopping invalidates known links with prob h * beta
+    failover_cr: 0.5         # failover reduces C_r of the threatened node by psi * this
+    switch_reset: true       # a successful MTD at S2 can evict the foothold (prob beta)
+
+# --------------------------------------------------------------------- the game
+game:
+  omega_A: 0.7               # paper, bounded rationality of the attacker, Eq. (18)
+  omega_D: 0.8               # paper, bounded rationality of the defender, Eq. (18)
+  eta_D: 0.25                # paper, defender learning rate, Eq. (29)
+  eta_A: 0.20                # model, attacker learning rate ("own update rates")
+  eta_path: 0.10             # model, attacker path-mixture learning rate
+  # Fitness normalisation before Eq. (18): payoffs are negative, so they are
+  # mapped to (0, 1) with a logistic around the population mean.         # model
+  fitness_normalization: logistic   # logistic | minmax | none
+  fitness_temperature: 1.0
+  population_floor: 0.002    # model, numerical floor for q and p
+  mc_samples: 0                # 0 = exact expectation of xi over b_i(t), r_ij(t)
+
+# ------------------------------------------------- LLM-MTD controller (Sec. 3.3-3.5)
+controller:
+  lambda: 0.30               # model, LLM blend weight in Eq. (23) (paper reports lambda_hat = 0.26)
+  epsilon_q: 0.30            # model, trust region ||sigma - q||_1 <= eps_q, Eq. (31)
+  mutation_max: 0.10         # model, max off-diagonal mass of each row of M, Eq. (27)
+  max_active: 5              # paper, B_act
+  min_active: 2              # model
+  promote_every: 6           # paper, pool trigger period (episodes)
+  q_new_init: 0.01           # paper, initial share of a promoted strategy
+  demote_q_min: 0.05         # paper
+  demote_patience: 4         # paper, consecutive episodes below demote_q_min
+  demote_grace: 12           # model, a newly promoted strategy is exempt from the low-q rule for this many episodes
+  dc_max: 9.0                # paper, DC_max (also the DC bound of Omega(S_k), Eq. 30)
+  nc_max: 2.5                # model, NC bound of Omega(S_k)
+  a_r_max: 0.60              # model, a_r bound of Omega(S_k)
+  c_star_max: 6              # model, c* bound of Omega(S_k)
+  initial_active: [GD1, GD2, GD3]   # paper
+  # Optional extension: the LLM may also mutate the parameter vector theta of a
+  # strategy; the variant is projected into Omega(S_k) (Eq. 30) and added to the
+  # pool. Used only by condition llm_mtd_theta.
+  theta_mutation_max_rel: 0.5
+  max_variants: 4
+
+# ------------------------------------------------------------------------- LLM
+llm:
+  # Providers: claude_cli (Claude Code CLI + CLAUDE_CODE_OAUTH_TOKEN, the
+  # default), anthropic (API key), ollama (local, e.g. llama3.2), mock (the
+  # rule-based controller; no network, used for tests and condition rule_ctrl).
+  provider: claude_cli
+  primary_model: sonnet      # model used for the main results and the ablations
+  compare_models: [haiku, sonnet]   # Table 4 / Table 6 model comparison
+  effort: low                # claude_cli --effort (dropped automatically if unsupported)
+  timeout_seconds: 120
+  max_retries: 2
+  temperature: 0.0           # anthropic / ollama only (claude -p has no temperature flag)
+  ollama_base_url: http://127.0.0.1:11434
+  call_every: 1              # query the LLM every n episodes (reuse the last answer otherwise)
+  history_window: 5          # episodes of H_k shown in the prompt
+  cache: true                # cache answers by discretised state summary (sqlite)
+  cache_path: results/llm_cache.sqlite
+  cache_q_step: 0.1          # rounding of q(k) in the cache key (coarser -> more hits, fewer calls)
+  cache_p_step: 0.2          # rounding of p(k) and of the path shares in the cache key
+  max_calls_per_run: 100000
+  max_consecutive_failures: 10   # abort a run (retried on the next invocation) when the LLM keeps failing
+  rate_limit_max_wait_seconds: 10800
+
+# ----------------------------------------------------- defender library overrides
+# The parameter vectors theta_Dj (Eq. 19) of GD1-GD8 are defined in
+# llm_mtd/strategies.py. Override any field here, e.g.
+#   defender_library: {GD3: {kappa: 0.5}, GD2: {a_r: 0.4}}
+defender_library: {}
+
+# ------------------------------------------------------------------- attackers
+# Table 2 of the paper: Theta_Ai = (pi, omega_A, rho_A, tau_BR, C_switch)
+attacker_classes:
+  A1: {pi: 0.80, omega_A: 0.70, rho_A: 0.20, tau_BR: 3.0, C_switch: 1.0}   # paper
+  A2: {pi: 0.70, omega_A: 0.60, rho_A: 0.10, tau_BR: 4.0, C_switch: 1.5}   # paper
+  A3: {pi: 0.90, omega_A: 0.90, rho_A: 0.40, tau_BR: 2.5, C_switch: 0.5}   # paper
+  A4: {pi: 0.85, omega_A: 0.80, rho_A: 0.50, tau_BR: 2.0, C_switch: 0.8}   # paper
+
+# ------------------------------------------------------------------- scenarios
+scenarios:
+  sc1_sensor_entry: {paths: [P1]}          # attack path 1 only
+  sc2_cloud_entry:  {paths: [P2]}          # attack path 2 only
+  sc3_dual_path:    {paths: [P1, P2]}      # attacker adapts its entry path
+
+# ------------------------------------------------------------------ experiments
+# A run is (condition, model, scenario, attacker class, trial, episodes).
+# Identical runs are shared between experiments and never recomputed.
+experiments:
+  main:          # Figs. 4-8, 11, 12; Tables 3, 5
+    conditions: [llm_mtd]
+    models: [primary]
+    scenarios: [sc1_sensor_entry, sc2_cloud_entry, sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 5
+    episodes: 100
+  models:        # Tables 4, 6 (LLM model comparison)
+    conditions: [llm_mtd]
+    models: [compare]
+    scenarios: [sc1_sensor_entry, sc2_cloud_entry, sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 5
+    episodes: 100
+  ablation:      # baselines and ablations (new Table 7 / Fig. 13)
+    conditions: [static_uniform, egt, egt_pool, rule_ctrl, llm_macro, llm_mtd_noexp, llm_mtd_nomut, llm_mtd]
+    models: [primary]
+    scenarios: [sc1_sensor_entry, sc2_cloud_entry, sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 5
+    episodes: 100
+  long:          # Figs. 9, 10 (500-episode horizon)
+    conditions: [llm_mtd]
+    models: [primary]
+    scenarios: [sc3_dual_path]
+    classes: [A1, A3]
+    trials: 2
+    episodes: 500
+  sensitivity:   # optional: lambda / trust-region sweep (cheap model)
+    conditions: [llm_mtd]
+    models: [haiku]
+    scenarios: [sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 3
+    episodes: 100
+    sweep:
+      controller.lambda: [0.0, 0.15, 0.30, 0.50, 0.75, 1.0]
+  extension:     # optional: LLM parameter mutation of theta (strategy generation)
+    conditions: [llm_mtd, llm_mtd_theta]
+    models: [primary]
+    scenarios: [sc1_sensor_entry, sc2_cloud_entry, sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 5
+    episodes: 100
+
+  # ---- bounded-adaptation sweeps (one parameter at a time; the default value reuses the main runs)
+  sweep_lambda:  # LLM blend weight lambda in Eq. (23); 0 = LLM keeps only expansion + mutation
+    conditions: [llm_mtd]
+    models: [primary]
+    scenarios: [sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 3
+    episodes: 100
+    sweep:
+      controller.lambda: [0.0, 0.15, 0.30, 0.50, 0.75, 1.0]
+  sweep_trust:   # trust region eps_q of Eq. (31); 2.0 = no trust region (L1 distance <= 2)
+    conditions: [llm_mtd]
+    models: [primary]
+    scenarios: [sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 3
+    episodes: 100
+    sweep:
+      controller.epsilon_q: [0.05, 0.15, 0.30, 0.60, 1.0, 2.0]
+  sweep_mutation:  # mutation budget mu_max of Eq. (27); 0 = no mutation. Also without expansion,
+    # where mutation is not masked by the library changes.
+    conditions: [llm_mtd, llm_mtd_noexp]
+    models: [primary]
+    scenarios: [sc3_dual_path]
+    classes: [A1, A2, A3, A4]
+    trials: 3
+    episodes: 100
+    sweep:
+      controller.mutation_max: [0.0, 0.05, 0.10, 0.20, 0.35, 0.50]
+
+seed: 2026
+results_dir: results
+workers: 4
